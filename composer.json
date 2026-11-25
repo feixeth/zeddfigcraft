@@ -1,0 +1,46 @@
+{
+	"name": "zedd/zeddfigcraft",
+	"description": "Edit .figcraft design files in Nextcloud with the FigCraft web build",
+	"type": "project",
+	"license": "AGPL-3.0-or-later",
+	"authors": [
+		{
+			"name": "ZEDD",
+			"homepage": "https://zedd.fr"
+		}
+	],
+	"require": {
+		"php": ">=8.2"
+	},
+	"require-dev": {
+		"nextcloud/coding-standard": "^1.5",
+		"nextcloud/ocp": "dev-stable33",
+		"phpunit/phpunit": "^10.5",
+		"vimeo/psalm": "^6.20"
+	},
+	"autoload": {
+		"psr-4": {
+			"OCA\\ZeddFigCraft\\": "lib/"
+		}
+	},
+	"autoload-dev": {
+		"psr-4": {
+			"OCA\\ZeddFigCraft\\Tests\\": "tests/"
+		},
+		"exclude-from-classmap": [
+			"tests/stubs/"
+		]
+	},
+	"config": {
+		"optimize-autoloader": true,
+		"sort-packages": true,
+		"platform": {
+			"php": "8.2.27"
+		}
+	},
+	"minimum-stability": "dev",
+	"prefer-stable": true,
+	"scripts": {
+		"test:unit": "phpunit -c tests/phpunit.xml --testsuite unit"
+	}
+}

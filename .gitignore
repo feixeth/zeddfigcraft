@@ -1,0 +1,11 @@
+/vendor/
+/node_modules/
+/js/
+/build/
+# The official FigCraft web build (~25 MB of wasm): fetched by `make fetch-figcraft`, packed by `make dist`
+/figcraft-web/
+/.phpunit.cache/
+/.php-cs-fixer.cache
+/tests/.phpunit.result.cache
+.DS_Store
+*.log

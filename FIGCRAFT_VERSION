@@ -1,0 +1,9 @@
+# The FigCraft web build this app ships (scripts/fetch-figcraft-web.sh reads and writes this file).
+# Update: scripts/fetch-figcraft-web.sh --update <version>, then test and commit the new pins.
+version=0.18.1
+tag=v0.18.1
+commit=4acc293c2ec941ac1400837ee7e3ab51780399f8
+zip_sha256=2fbeb93f5022b0a7cc9d8528f1ed7e2b54c94d213ef79e65128aa898c399f02b
+attribution_sha256=3eb47f685d9e45faaf2b0b366a8d5752c3e89e6ab24732e4c90617fa8bae3f66
+brand_licence_sha256=904f8307a25cbb220f949846d84561aee9bf8f0cdd64380362f07ee674d80323
+host_contract=1
