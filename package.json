@@ -8,6 +8,14 @@
 		"name": "ZEDD",
 		"url": "https://zedd.fr"
 	},
+	"homepage": "https://github.com/feixeth/zeddfigcraft",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/feixeth/zeddfigcraft.git"
+	},
+	"bugs": {
+		"url": "https://github.com/feixeth/zeddfigcraft/issues"
+	},
 	"type": "module",
 	"engines": {
 		"node": "^20.11.0 || ^22 || ^24",

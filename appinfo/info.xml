@@ -22,6 +22,9 @@ Basé sur FigCraft (MIT / Apache-2.0), https://github.com/storytold/figcraft. Ce
 	<namespace>ZeddFigCraft</namespace>
 	<category>files</category>
 	<category>office</category>
+	<website>https://github.com/feixeth/zeddfigcraft</website>
+	<bugs>https://github.com/feixeth/zeddfigcraft/issues</bugs>
+	<repository type="git">https://github.com/feixeth/zeddfigcraft.git</repository>
 	<dependencies>
 		<php min-version="8.2"/>
 		<nextcloud min-version="33" max-version="36"/>

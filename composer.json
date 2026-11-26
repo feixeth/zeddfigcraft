@@ -3,6 +3,11 @@
 	"description": "Edit .figcraft design files in Nextcloud with the FigCraft web build",
 	"type": "project",
 	"license": "AGPL-3.0-or-later",
+	"homepage": "https://github.com/feixeth/zeddfigcraft",
+	"support": {
+		"issues": "https://github.com/feixeth/zeddfigcraft/issues",
+		"source": "https://github.com/feixeth/zeddfigcraft"
+	},
 	"authors": [
 		{
 			"name": "ZEDD",
