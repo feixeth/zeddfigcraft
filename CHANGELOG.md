@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.9.0 — 2026-11-26
+
+Corrections de sécurité (audit du 26/11/2026).
+
+- **La page de FigCraft est servie par Nextcloud, avec une CSP stricte** (`/apps/zeddfigcraft/frame`, utilisateurs
+  connectés seulement) : scripts de la build et WebAssembly seulement, connexions vers ce serveur seulement. Le
+  partage en ligne de FigCraft (« Partager ▸ En ligne », codes d'accès), qui publierait une maquette sur le serveur
+  public `collab.craftapps.dev`, est refusé par le navigateur. Le `index.html` de la build n'est plus servi en
+  statique : `scripts/fetch-figcraft-web.sh` le range dans `figcraft-web/host-page.json`.
+- **Partages sans téléchargement respectés**, comme le fait Nextcloud : un fichier dont le contenu ne peut pas être
+  vu (téléchargement interdit et `shareapi_allow_view_without_download` désactivé) est introuvable ; s'il peut être
+  vu, l'éditeur l'ouvre sans Enregistrer sous, copie ni export (bandeau explicatif), et n'écrit que dans le fichier
+  lui-même si le partage permet la modification. `canDownload` dans les métadonnées et l'état de l'éditeur.
+- Le test de l'éditeur dans l'administration vérifie aussi la CSP de la page (« Protection »).
+- Une mise à jour supprime le `figcraft-web/index.html` laissé par une version précédente décompressée par-dessus
+  (étape de réparation `RemoveStaticPage`) ; s'il reste, l'administration l'affiche en erreur et son test le signale.
+  Le README demande de supprimer l'ancien dossier avant de décompresser.
+- CSP de la page FigCraft : `form-action 'none'` en plus.
+- `scripts/fetch-figcraft-web.sh --update` refuse une release qu'il ne peut pas vérifier : FigCraft signe `SHA256SUMS.txt`
+  mais ne publie pas sa clé ; il faut `ALLOW_UNSIGNED=1` après les vérifications du README, et la signature est vérifiée
+  (`gpgv`) dès que `scripts/figcraft-release-key.asc` existe. Il vérifie aussi que `SHA256SUMS.txt` et l'empreinte
+  calculée par GitHub à l'envoi du zip concordent.
+- Nextcloud de développement joignable depuis la machine seulement (`127.0.0.1`).
+- `vitest` 4 (les alertes critiques de vitest 3 disparaissent ; outil de test, rien n'est livré).
+- `tests/api.sh` vise une autre instance (`COMPOSE_FILE_PATH`, `NC_SERVICE`). Vérifié derrière nginx, sur la nightly de
+  Nextcloud 36, et dans Firefox 160 et WebKit 27.2.
+
 ## 0.8.0 — 2026-11-25
 
 - Verrouillage optionnel avec l'application Verrouillage de fichiers (files_lock), désactivé par défaut : verrou

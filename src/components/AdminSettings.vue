@@ -42,6 +42,9 @@
 		<NcSettingsSection
 			:name="t('FigCraft web build')"
 			:description="t('The editor is the official FigCraft web build, unmodified, shipped with this app.')">
+			<NcNoteCard v-if="state.build.staticPage" type="error">
+				{{ t('An old FigCraft page (figcraft-web/index.html, from a version before 0.9.0) is still in the app folder: the web server serves FigCraft from it without its protection, to anyone. Delete this file, or run occ upgrade.') }}
+			</NcNoteCard>
 			<NcNoteCard v-if="!state.build.installed" type="error">
 				{{ t('The FigCraft web build is missing from the app folder (figcraft-web/). Reinstall the app, or run make fetch-figcraft in a development copy.') }}
 			</NcNoteCard>
@@ -84,6 +87,7 @@ import NcInputField from '@nextcloud/vue/components/NcInputField'
 import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import NcSettingsSection from '@nextcloud/vue/components/NcSettingsSection'
+import { connectsToSelfOnly } from '../csp.ts'
 import { FigcraftHost, frameSrc } from '../figcraftHost.ts'
 import { t } from '../l10n.ts'
 
@@ -96,7 +100,12 @@ export interface AdminState {
 	build: {
 		installed: boolean
 		pins: Record<string, string>
+		/** The iframe's page, served by Nextcloud with its CSP (FrameController). */
 		frameUrl: string
+		/** The build's folder, served as static files (no trailing slash). */
+		staticUrl: string
+		/** A static index.html left by a version before 0.9.0 (FigcraftBuild::hasStaticPage). */
+		staticPage: boolean
 	}
 	author: string
 }
@@ -139,21 +148,31 @@ async function save(): Promise<void> {
 	}
 }
 
-/** The server side: the page, then the wasm it loads, with the type and compression browsers need. */
-async function checkServer(base: string): Promise<void> {
-	const page = await fetch(base + 'index.html', { cache: 'no-store' })
+/** The server side: the page with its policy, then the wasm it loads, with the type and compression browsers need. */
+async function checkServer(): Promise<void> {
+	const page = await fetch(props.state.build.frameUrl, { cache: 'no-store' })
 	if (!page.ok) {
-		checks.value.push({ label: t('Editor page:'), detail: t('HTTP {status}: the web server does not serve figcraft-web/index.html.', { status: page.status }), level: 'error' })
+		checks.value.push({ label: t('Editor page:'), detail: t('HTTP {status}: Nextcloud does not serve the editor page.', { status: page.status }), level: 'error' })
 		return
 	}
 	checks.value.push({ label: t('Editor page:'), detail: t('served'), level: 'ok' })
 
-	const wasm = (await page.text()).match(/href="\.\/([^"]+_bg\.wasm)"/)?.[1]
-	if (wasm === undefined) {
-		checks.value.push({ label: t('WebAssembly file:'), detail: t('not found in index.html'), level: 'error' })
+	checks.value.push(connectsToSelfOnly(page.headers.get('Content-Security-Policy') ?? '')
+		? { label: t('Protection:'), detail: t('the editor can only connect to this server'), level: 'ok' }
+		: { label: t('Protection:'), detail: t('the editor page arrives without its Content-Security-Policy (a proxy removes it?): FigCraft could then send a design to its public server.'), level: 'error' })
+
+	// a static index.html left by a version before 0.9.0: FigCraft without its CSP, to anyone
+	const old = await fetch(props.state.build.staticUrl + '/index.html', { method: 'HEAD', cache: 'no-store' })
+	if (old.ok) {
+		checks.value.push({ label: t('Old page:'), detail: t('figcraft-web/index.html is still served: delete it from the app folder.'), level: 'error' })
+	}
+
+	const wasm = (await page.text()).match(/href="([^"]+_bg\.wasm)"/)?.[1]
+	if (wasm === undefined || !wasm.startsWith(props.state.build.staticUrl + '/')) {
+		checks.value.push({ label: t('WebAssembly file:'), detail: t('not found in the editor page'), level: 'error' })
 		return
 	}
-	const head = await fetch(base + wasm, { method: 'HEAD', cache: 'no-store' })
+	const head = await fetch(wasm, { method: 'HEAD', cache: 'no-store' })
 	const type = head.headers.get('Content-Type') ?? ''
 	const encoding = head.headers.get('Content-Encoding') ?? ''
 	if (!head.ok) {
@@ -205,8 +224,7 @@ async function check(): Promise<void> {
 	checking.value = true
 	checks.value = []
 	try {
-		const base = props.state.build.frameUrl.replace(/index\.html$/, '')
-		await checkServer(base)
+		await checkServer()
 		if (!checks.value.some((item) => item.level === 'error')) {
 			await checkStart()
 		}

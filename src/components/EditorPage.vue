@@ -68,7 +68,12 @@
 			</div>
 		</header>
 
-		<NcNoteCard v-if="readOnly && phase !== 'failed'" type="warning" class="zfc-editor__note">
+		<NcNoteCard v-if="!state.canDownload && phase !== 'failed'" type="warning" class="zfc-editor__note">
+			{{ readOnly
+				? t('This file is read-only, and its owner does not allow downloads: you can look at it here, but not save a copy or export it.')
+				: t('The owner of this file does not allow downloads: Save As, copies and exports are not possible here. Saving writes into this file.') }}
+		</NcNoteCard>
+		<NcNoteCard v-else-if="readOnly && phase !== 'failed'" type="warning" class="zfc-editor__note">
 			{{ lockedBy
 				? t('{user} is editing this file. When you save, you choose a folder of yours for a copy, and you keep working on that copy.', { user: lockedBy })
 				: t('This file is read-only for you. When you save, you choose a folder of yours for a copy, and you keep working on that copy.') }}
@@ -179,6 +184,7 @@ const saves = new SaveManager({
 	conflictWord: t('conflict'),
 	figcraftName: props.state.name,
 	folderId: props.state.canCreateInFolder ? props.state.folderId : null,
+	copiesAllowed: props.state.canDownload,
 	events: {
 		changed() {
 			tick.value++
@@ -189,6 +195,9 @@ const saves = new SaveManager({
 			if (saves.needsFolder) {
 				void pickFolder()
 			}
+		},
+		refused() {
+			showError(t('Not saved: the owner of this file does not allow downloads, so nothing can be saved outside it.'))
 		},
 		exported(file: FileMeta) {
 			showSuccess(t('Export saved: {name}', { name: file.name }))
@@ -279,9 +288,16 @@ const conflictGone = computed(() => {
 	return saves.state === 'conflict' && !saves.canOverwrite
 })
 
-const conflictMessage = computed(() => conflictGone.value
-	? t('The file you are editing was deleted or moved out of your reach. Save your version as a new file in the same folder.')
-	: t('Someone saved "{name}" after you opened it. Overwrite their version with yours, or keep yours in a new file?', { name: documentName.value }))
+const conflictMessage = computed(() => {
+	if (!saves.copiesAllowed) {
+		return conflictGone.value
+			? t('The file you are editing was deleted or moved out of your reach. Its owner does not allow copies, so your version can not be kept.')
+			: t('Someone saved "{name}" after you opened it. Its owner does not allow copies: overwrite their version with yours, or leave theirs.', { name: documentName.value })
+	}
+	return conflictGone.value
+		? t('The file you are editing was deleted or moved out of your reach. Save your version as a new file in the same folder.')
+		: t('Someone saved "{name}" after you opened it. Overwrite their version with yours, or keep yours in a new file?', { name: documentName.value })
+})
 
 interface DialogButton {
 	label: string
@@ -290,11 +306,16 @@ interface DialogButton {
 }
 
 const conflictButtons = computed(() => {
-	const buttons: DialogButton[] = [{
-		label: t('Save a copy'),
-		variant: 'primary',
-		callback: () => saves.resolveConflict('copy'),
-	}]
+	const buttons: DialogButton[] = []
+	if (saves.copiesAllowed) {
+		buttons.push({
+			label: t('Save a copy'),
+			variant: 'primary',
+			callback: () => saves.resolveConflict('copy'),
+		})
+	} else if (conflictGone.value) {
+		buttons.push({ label: t('Close'), variant: 'primary', callback: () => undefined })
+	}
 	if (!conflictGone.value) {
 		buttons.push({
 			label: t('Overwrite'),

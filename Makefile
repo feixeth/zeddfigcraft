@@ -26,7 +26,7 @@ help: ## Cette aide
 
 ## ---- Développement ---------------------------------------------------------
 
-dev: figcraft-web/index.html ## Démarre Nextcloud + MariaDB et active l'app (NC_VERSION=33 pour une autre version)
+dev: figcraft-web/host-page.json ## Démarre Nextcloud + MariaDB et active l'app (NC_VERSION=33 pour une autre version)
 	$(COMPOSE) up -d
 	$(COMPOSE) exec -T nextcloud chown www-data:www-data /var/www/html/custom_apps
 	@until $(OCC) status 2>/dev/null | grep -q "installed: true"; do sleep 3; done
@@ -55,7 +55,7 @@ watch: ## Recompile le frontend à chaque modification
 fetch-figcraft: ## (Re)place dans figcraft-web/ la build web FigCraft épinglée dans FIGCRAFT_VERSION (SHA-256 vérifié)
 	scripts/fetch-figcraft-web.sh
 
-figcraft-web/index.html:
+figcraft-web/host-page.json:
 	scripts/fetch-figcraft-web.sh
 
 ## ---- Tests et qualité ------------------------------------------------------

@@ -6,11 +6,15 @@
 #
 #   scripts/fetch-figcraft-web.sh                    the version pinned in FIGCRAFT_VERSION, checked against its pinned SHA-256
 #   scripts/fetch-figcraft-web.sh --update 0.19.0    a new release, checked against its SHA256SUMS.txt; rewrites FIGCRAFT_VERSION
+#                                                    (see "Monter de version" in the README: signature, review)
 #   scripts/fetch-figcraft-web.sh --build ../figcraft   option B: builds a local checkout with trunk (needs cargo, trunk, the
 #                                                    wasm32-unknown-unknown target and craft-fonts cloned next to the checkout)
 #
 # Option A (the release zip) is the normal path: the build is the one ArtCraft publishes, unmodified.
 # The FigCraft licences (MIT, Apache-2.0, NOTICE, ATTRIBUTION.md, the fonts' OFL files) stay next to the build.
+#
+# One change of form: the build's index.html is stored as host-page.json ({"html": "…"}), so no web server ever serves
+# it as a page. Nextcloud serves it instead, to signed-in users, with a strict CSP (lib/Service/FramePage.php).
 set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -19,6 +23,10 @@ PINS="$APP_DIR/FIGCRAFT_VERSION"
 PINS_FILE="$PINS"
 DEST="$APP_DIR/figcraft-web"
 REPO="storytold/figcraft"
+# FigCraft's release signing key, once FigCraft publishes it somewhere we can trust (it is not published as of
+# 0.18.1: its CI signs SHA256SUMS.txt with key 568DC1F68F8FAECC797F3C7B006DAF6BB0EF334E, whose public part appears
+# nowhere). With this file, --update checks SHA256SUMS.txt.asc and refuses a release it does not verify.
+SIGNING_KEY="$APP_DIR/scripts/figcraft-release-key.asc"
 
 die() { echo "fetch-figcraft-web: $*" >&2; exit 1; }
 pin() { sed -n "s/^$1=//p" "$PINS" | head -1; }
@@ -44,10 +52,19 @@ check_site() {
 	done
 }
 
+# index.html → host-page.json, the same text inside JSON: served as application/json, never run.
+store_page() {
+	local site="$1"
+	python3 -I -c 'import json, sys; html = open(sys.argv[1], encoding="utf-8").read(); json.dump({"html": html}, open(sys.argv[2], "w", encoding="utf-8"), ensure_ascii=False)' \
+		"$site/index.html" "$site/host-page.json" || die "index.html could not be stored as host-page.json"
+	rm -- "$site/index.html"
+}
+
 # Swaps the new site in, so a failed fetch never leaves half a build behind.
 install_site() {
 	local site="$1"
 	check_site "$site"
+	store_page "$site"
 	if [[ -e "$DEST" ]]; then
 		mv "$DEST" "$WORK/previous"
 	fi
@@ -84,6 +101,34 @@ fetch_release() {
 	install_site "$site"
 }
 
+# The release's SHA256SUMS.txt is the one FigCraft signed (when its key is pinned here), and agrees with the digest
+# GitHub computed for the zip when it was uploaded. Without a pinned key the release can't be verified: refuse, unless
+# ALLOW_UNSIGNED=1 says the checks of "Monter de version" (README) were done by hand.
+verify_sums() {
+	local version="$1" sums="$2"
+	local github_sha
+	github_sha=$(curl -fsSL --retry 3 --proto '=https' "https://api.github.com/repos/$REPO/releases/tags/v$version" \
+		| python3 -I -c 'import json, sys; d = json.load(sys.stdin); name = sys.argv[1]; print(next((a.get("digest") or "" for a in d["assets"] if a["name"] == name), "").removeprefix("sha256:"))' "figcraft-web-$version.zip") \
+		|| die "the release v$version could not be read from the GitHub API"
+	local listed
+	listed=$(awk -v f="figcraft-web-$version.zip" '$2 == f || $2 == "*" f { print $1 }' "$sums")
+	[[ -n "$github_sha" && "$github_sha" == "$listed" ]] \
+		|| die "SHA256SUMS.txt ($listed) and GitHub's digest of the upload (${github_sha:-none}) differ for figcraft-web-$version.zip"
+
+	if [[ -f "$SIGNING_KEY" ]]; then
+		command -v gpg >/dev/null && command -v gpgv >/dev/null || die "gpg and gpgv are needed to check the release signature"
+		download "https://github.com/$REPO/releases/download/v$version/SHA256SUMS.txt.asc" "$WORK/SHA256SUMS.txt.asc"
+		gpg --batch --quiet --dearmor <"$SIGNING_KEY" >"$WORK/release-key.gpg" || die "scripts/figcraft-release-key.asc is not a key"
+		gpgv --keyring "$WORK/release-key.gpg" "$WORK/SHA256SUMS.txt.asc" "$sums" 2>"$WORK/gpgv.log" \
+			|| die "SHA256SUMS.txt of v$version is not signed by the pinned FigCraft key: $(cat "$WORK/gpgv.log")"
+		echo "SHA256SUMS.txt signed by the pinned FigCraft key"
+	elif [[ "${ALLOW_UNSIGNED:-}" == 1 ]]; then
+		echo "warning: v$version taken WITHOUT a signature check (ALLOW_UNSIGNED=1): FigCraft publishes no signing key yet" >&2
+	else
+		die "FigCraft publishes no release signing key, so v$version can't be verified. Do the checks of \"Monter de version\" (README), then run again with ALLOW_UNSIGNED=1."
+	fi
+}
+
 case "${1:-}" in
 	"")
 		[[ -f "$PINS" ]] || die "FIGCRAFT_VERSION missing"
@@ -95,6 +140,7 @@ case "${1:-}" in
 		[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "usage: $0 --update <x.y.z>"
 		sums="$WORK/SHA256SUMS.txt"
 		download "https://github.com/$REPO/releases/download/v$version/SHA256SUMS.txt" "$sums"
+		verify_sums "$version" "$sums"
 		zip_sha=$(awk -v f="figcraft-web-$version.zip" '$2 == f || $2 == "*" f { print $1 }' "$sums")
 		[[ "$zip_sha" =~ ^[0-9a-f]{64}$ ]] || die "figcraft-web-$version.zip is not in SHA256SUMS.txt"
 		commit=$(git ls-remote "https://github.com/$REPO.git" "refs/tags/v$version^{}" "refs/tags/v$version" | awk 'NR==1 { print $1 }')

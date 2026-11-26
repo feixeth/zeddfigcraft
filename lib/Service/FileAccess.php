@@ -12,14 +12,21 @@ namespace OCA\ZeddFigCraft\Service;
 use OCP\Files\File;
 use OCP\Files\Folder;
 use OCP\Files\IRootFolder;
+use OCP\Files\Node;
 use OCP\Files\NotFoundException;
 use OCP\Files\NotPermittedException;
+use OCP\Files\Storage\ISharedStorage;
 
 /**
- * @psalm-type FileMeta = array{fileId: int, name: string, path: string, folderId: int|null, etag: string, mtime: int, size: int, canUpdate: bool, canCreateInFolder: bool}
+ * @psalm-type FileMeta = array{fileId: int, name: string, path: string, folderId: int|null, etag: string, mtime: int, size: int, canUpdate: bool, canCreateInFolder: bool, canDownload: bool}
  *
  * Finds files by id in the user's own view of the storage, so shares received and team folders work and nothing
  * outside what the user can reach is ever found. Every request goes through here.
+ *
+ * A share can forbid downloads (share attribute permissions.download = false). Nextcloud then still lets the content be
+ * viewed, unless the admin turned that off (shareapi_allow_view_without_download), and refuses copies out of the share
+ * (apps/dav ViewOnlyPlugin). The app does the same: such a file is not found when its content can't be seen, and
+ * canDownload tells the editor that no copy, export or Save As may leave it.
  */
 class FileAccess {
 	/** The extensions the editor opens: FigCraft documents, and the raw document.json form. */
@@ -69,6 +76,7 @@ class FileAccess {
 			'size' => (int)$file->getSize(),
 			'canUpdate' => $file->isUpdateable(),
 			'canCreateInFolder' => $canCreateInFolder,
+			'canDownload' => self::shareAllows($file)['download'],
 		];
 	}
 
@@ -91,7 +99,31 @@ class FileAccess {
 		if (!$node instanceof File || !$node->isReadable() || !self::isDocumentName($node->getName())) {
 			return null;
 		}
+		if (!self::shareAllows($node)['view']) {
+			return null;
+		}
 		return $node;
+	}
+
+	/**
+	 * What the share $node comes through allows, as Nextcloud's own ViewOnly checks read it: seeing its content, and
+	 * downloading it (copies out of the share). Everything is allowed for a node that is not in a received share.
+	 *
+	 * @return array{view: bool, download: bool}
+	 */
+	public static function shareAllows(Node $node): array {
+		try {
+			$storage = $node->getStorage();
+			if (!$storage->instanceOfStorage(ISharedStorage::class)) {
+				return ['view' => true, 'download' => true];
+			}
+			/** @var ISharedStorage $storage */
+			$share = $storage->getShare();
+			return ['view' => $share->canSeeContent(), 'download' => $share->canDownload()];
+		} catch (NotFoundException) {
+			// fail closed: a share that can't be read allows nothing
+			return ['view' => false, 'download' => false];
+		}
 	}
 
 	public static function isDocumentName(string $name): bool {

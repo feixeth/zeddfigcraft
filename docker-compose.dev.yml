@@ -27,7 +27,7 @@ services:
       db:
         condition: service_healthy
     ports:
-      - "${NC_PORT:-8097}:80"
+      - "127.0.0.1:${NC_PORT:-8097}:80"
     volumes:
       - nextcloud:/var/www/html
       - ${APP_DIR:-./}:/var/www/html/custom_apps/zeddfigcraft

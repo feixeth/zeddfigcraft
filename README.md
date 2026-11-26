@@ -40,9 +40,10 @@ Les fichiers restent dans Nextcloud : partages, versions et droits fonctionnent 
    L'activation enregistre le type `.figcraft` (`config/mimetypemapping.json`, `config/mimetypealiases.json`) et met à
    jour les fichiers déjà présents.
 
-3. Dans **Administration › Maquettes (FigCraft)**, cliquer **Tester l'éditeur dans ce navigateur** : les quatre points
-   doivent être verts (page servie, wasm en `application/wasm`, compression, démarrage de FigCraft). C'est la vérification
-   que le serveur web sert bien les fichiers statiques de l'app.
+3. Dans **Administration › Maquettes (FigCraft)**, cliquer **Tester l'éditeur dans ce navigateur** : les cinq points
+   doivent être verts (page servie, protection CSP, wasm en `application/wasm`, compression, démarrage de FigCraft). C'est
+   la vérification que le serveur web sert bien les fichiers statiques de l'app, et qu'aucun proxy ne retire la CSP de la
+   page de l'éditeur.
 
 **Apache** : rien à ajouter si l'`.htaccess` de Nextcloud est actif (`AllowOverride All`) : il sert `.wasm` en
 `application/wasm`, et le `.htaccess` de `figcraft-web/` règle le cache. Vérifier que `mod_deflate` compresse
@@ -50,7 +51,10 @@ Les fichiers restent dans Nextcloud : partages, versions et droits fonctionnent 
 
 **HTTPS** obligatoire hors `localhost` pour WebGPU (FigCraft retombe sinon sur WebGL 2).
 
-**Mise à jour** : même chose avec la nouvelle archive, puis `php occ upgrade`.
+**Mise à jour** : **supprimer d'abord l'ancien dossier de l'app**, puis décompresser la nouvelle archive et lancer
+`php occ upgrade`. Décompressée par-dessus l'ancien dossier, une version laisse les fichiers que la nouvelle n'a plus.
+Depuis 0.9.0, la mise à jour supprime d'elle-même l'ancien `figcraft-web/index.html`, qui servirait FigCraft sans sa
+protection. Si elle n'y arrive pas (dossier non modifiable), l'administration de l'app le signale.
 
 ## Développement
 
@@ -60,14 +64,14 @@ make help
 
 | Commande | Effet |
 |---|---|
-| `make dev` | Nextcloud + MariaDB dans Docker, app activée — http://localhost:8097 (admin / admin). `NC_VERSION=33 make dev` pour une autre version. Récupère la build FigCraft si elle manque. |
+| `make dev` | Nextcloud + MariaDB dans Docker, app activée — http://localhost:8097 (admin / admin), joignable depuis cette machine seulement. `NC_VERSION=33 make dev` pour une autre version. Récupère la build FigCraft si elle manque. |
 | `make build` / `make watch` | Compile le frontend dans `js/` |
 | `make fetch-figcraft` | Remet dans `figcraft-web/` la build web FigCraft épinglée |
 | `make test` | PHPUnit + vitest, sans Nextcloud |
 | `make check` | Contrôle statique + tests, avant de commiter |
 | `make dist` | Archive `build/zeddfigcraft-<version>.tar.gz` (build FigCraft incluse) |
 | `make l10n` | Chaque texte de l'interface est traduit dans `l10n/fr.json` (`make l10n-js` régénère `fr.js`) |
-| `tests/api.sh` | 53 scénarios de l'API contre l'instance de dev (vrais utilisateurs, partages, versions, limites) |
+| `tests/api.sh` | 72 scénarios contre l'instance de dev (vrais utilisateurs, partages, partages sans téléchargement, page de l'éditeur et sa CSP, versions, limites) |
 
 ## La build web FigCraft
 
@@ -82,15 +86,34 @@ télécharge `figcraft-web-<version>.zip` depuis les releases GitHub de `storyto
 entrée hors de `figcraft-web-<version>/`, vérifie le contenu (un seul `.wasm`, URLs relatives, licences) puis remplace
 `figcraft-web/` d'un coup. Un échec laisse l'ancienne build en place.
 
+Un seul changement de forme : le `index.html` de la build est rangé dans `figcraft-web/host-page.json` (`{"html": "…"}`), pour
+qu'aucun serveur web ne le serve jamais comme une page (voir « Servir la build »).
+
 ### Monter de version
 
-```bash
-scripts/fetch-figcraft-web.sh --update 0.19.0
-```
+FigCraft s'exécute sur l'origine de Nextcloud, avec la session de l'utilisateur : une build compromise agirait en son nom,
+et la CSP de la page ne l'arrête pas (le cadre atteint la page parente). Une montée de version est donc une relecture.
 
-prend le SHA-256 dans le `SHA256SUMS.txt` de la release et le commit du tag, installe la build, puis réécrit `FIGCRAFT_VERSION`.
-Ensuite : relire le contrat host mode (`crates/web-host` de `storytold/craft-libs`, à la rev épinglée par
-`apps/figcraft-web/Cargo.toml`), refaire les scénarios de test, puis commiter `FIGCRAFT_VERSION`.
+1. **Signature.** La CI de FigCraft signe `SHA256SUMS.txt` (clé `568DC1F68F8FAECC797F3C7B006DAF6BB0EF334E`), mais FigCraft
+   ne publie pas cette clé publique (ni sur keys.openpgp.org, ni dans le dépôt, ni dans les paquets, vérifié le 26/11/2026).
+   Le jour où elle l'est par une source fiable, la ranger dans `scripts/figcraft-release-key.asc` : `--update` vérifie alors
+   la signature avec `gpgv` et refuse une release qu'il ne vérifie pas. D'ici là, `--update` refuse par défaut.
+2. **Vérifications à la main** avant de lancer la mise à jour :
+   - la release est publiée par la CI de `storytold/figcraft` (auteur `github-actions[bot]`), au tag attendu, et ses notes
+     ne surprennent pas ;
+   - relire le diff entre l'ancien et le nouveau tag pour `apps/figcraft-web/` (pont hôte, `query.rs`, `web.rs`) et les
+     serveurs ou URLs codés en dur (`DEFAULT_SERVER`, `open_url`) ;
+   - le contrat host mode (`crates/web-host` de `storytold/craft-libs`, à la rev épinglée par `apps/figcraft-web/Cargo.toml`).
+3. **Mise à jour** :
+
+   ```bash
+   ALLOW_UNSIGNED=1 scripts/fetch-figcraft-web.sh --update 0.19.0
+   ```
+
+   Le script vérifie que le SHA-256 de `SHA256SUMS.txt` est celui que GitHub a calculé à l'envoi du zip, installe la build
+   puis réécrit `FIGCRAFT_VERSION`.
+4. **Tests** : `make check`, `tests/api.sh` sur NC 35 et 33, l'éditeur dans le navigateur et le test de l'administration
+   (5 lignes vertes, dont « Protection »), puis commiter `FIGCRAFT_VERSION`.
 
 ### Construire soi-même (option B)
 
@@ -103,15 +126,29 @@ build (seule la release épinglée part en production). Ce chemin n'a pas encore
 
 ### Servir la build
 
-Les fichiers sont servis **en statique** par le serveur web, depuis le dossier de l'app (`/custom_apps/zeddfigcraft/figcraft-web/`),
-donc sur la même origine que Nextcloud, ce que le host mode exige. Vérifié sur l'Apache de l'image `nextcloud:35-apache` :
-`.wasm` en `application/wasm`, gzip, aucune CSP sur ces fichiers, `X-Frame-Options: SAMEORIGIN`. Le `.htaccess` livré par FigCraft
-dans `figcraft-web/` règle le cache (`no-cache` sur `index.html`).
+**La page** de l'iframe est servie par Nextcloud : `/apps/zeddfigcraft/frame` (`FrameController`, utilisateurs connectés
+seulement). Elle reprend le `index.html` de la build, ses URLs relatives réécrites vers le dossier de la build, avec une
+**Content-Security-Policy stricte** (`FramePage`) :
 
-Vérifié aussi sur `nextcloud:33-apache` (33.0.11) : mêmes en-têtes.
+```
+default-src 'none'; base-uri 'none'; script-src 'self' 'sha256-<script inline>' 'wasm-unsafe-eval';
+style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self';
+frame-ancestors 'self'; worker-src 'self' blob:; form-action 'none'
+```
 
-nginx (**non vérifié**) : la configuration de la documentation Nextcloud devrait servir `.wasm` en `application/wasm` et
-`index.html` par `try_files $uri` ; à contrôler sur une vraie instance, ainsi que `gzip_types application/wasm`.
+FigCraft tourne sur l'origine de Nextcloud (le host mode l'exige) : la page ne reçoit que ce dont l'éditeur a besoin.
+Surtout, `connect-src 'self'` empêche le partage en ligne de FigCraft (« Partager ▸ En ligne », codes d'accès) de joindre
+son serveur public `collab.craftapps.dev`, ce qui sortirait une maquette de Nextcloud. Le jour où un `figcraft-server`
+interne (niveau 2) sera servi sous l'hôte Nextcloud, il reste dans `'self'`.
+
+**Les fichiers** (`.js`, `.wasm`) sont servis **en statique** par le serveur web, depuis le dossier de l'app
+(`/custom_apps/zeddfigcraft/figcraft-web/`). Vérifié sur l'Apache des images `nextcloud:35-apache` et `nextcloud:33-apache` :
+`.wasm` en `application/wasm`, gzip (le `.htaccess` livré par FigCraft l'active), `X-Frame-Options: SAMEORIGIN`. Les règles
+de Nextcloud ne servent pas `host-page.json` (404).
+
+nginx : vérifié le 26/11/2026 avec la configuration officielle des exemples Docker de Nextcloud (`nextcloud:35-fpm` +
+`nginx`) : `.wasm` en `application/wasm`, gzip, pas de `index.html` (404), `host-page.json` servi en `application/json`
+(jamais en HTML), `tests/api.sh` 72/72. Le test de l'administration vérifie aussi que la CSP arrive bien au navigateur.
 
 ## Intégration à Nextcloud
 
@@ -137,6 +174,11 @@ nginx (**non vérifié**) : la configuration de la documentation Nextcloud devra
   bloque pas un fichier indéfiniment. Sans verrouillage, le contrôle d'etag empêche tout écrasement silencieux.
 - **Éditeur** : `/apps/zeddfigcraft/edit/{fileId}`, pour tout fichier `.figcraft` ou `.json` que l'utilisateur peut lire dans
   sa propre vue (ses fichiers, partages reçus, dossiers d'équipe). Sinon 404, sans distinguer « absent » et « pas à vous ».
+- **Partages sans téléchargement** (attribut de partage « autoriser le téléchargement » décoché) : l'app suit Nextcloud.
+  Le contenu reste consultable (sauf si l'admin a désactivé `shareapi_allow_view_without_download` : le fichier est alors
+  introuvable pour l'app, comme pour WebDAV), mais rien ne sort du fichier : ni Enregistrer sous, ni copie, ni export, ni
+  copie de conflit ; un bandeau l'explique. Si le partage permet la modification, les enregistrements vont dans le fichier
+  lui-même.
 
 ## API fichiers
 
@@ -147,7 +189,7 @@ droits de l'utilisateur, vérifiés à chaque requête dans sa propre vue des fi
 | Route | Réponse |
 |---|---|
 | `GET /apps/zeddfigcraft/api/file/{fileId}` | Octets du fichier, `ETag`. 404 hors de portée, 413 au-delà de la limite. |
-| `GET /apps/zeddfigcraft/api/file/{fileId}/meta` | `fileId`, `name`, `path`, `folderId`, `etag`, `mtime`, `size`, `canUpdate`, `canCreateInFolder` |
+| `GET /apps/zeddfigcraft/api/file/{fileId}/meta` | `fileId`, `name`, `path`, `folderId`, `etag`, `mtime`, `size`, `canUpdate`, `canCreateInFolder`, `canDownload` |
 | `PUT /apps/zeddfigcraft/api/file/{fileId}` + `If-Match: "<etag>"` | 200 + nouvelles métadonnées. 428 sans `If-Match`, **409** si le fichier a changé (le corps contient `file`, l'état actuel), 403 lecture seule, 423 verrouillé, 413 trop gros, 400 corps vide ou qui n'est pas un document. |
 | `PUT /apps/zeddfigcraft/api/folder/{folderId}/file?name=…&kind=document\|export` | 201 + métadonnées du fichier créé, sous le nom demandé ou avec ` (2)`, ` (3)`… Jamais d'écrasement. `document` = `.figcraft`/`.json` (Save As), `export` = le reste. |
 
@@ -206,3 +248,16 @@ Vérifiés sur Nextcloud 35.0.3 et 33.0.11 (Chromium) au 25/11/2026 (« New mock
 | Navigateur sans WebGL2/WebGPU → message lisible | OK (message `figcraft:failed` envoyé depuis l'iframe) |
 | Archive `make dist` installée dans un Nextcloud neuf → API 53/53, test de l'éditeur 4/4 | OK (NC 35) |
 | Aucune erreur CSP ; wasm en `application/wasm` compressé | OK |
+
+Vérifiés au 26/11/2026 (version 0.9.0), par un scénario automatisé (connexion, ouverture d'une maquette, Cmd+S, CSP, refus
+du serveur public de FigCraft, bandeau d'un partage sans téléchargement) et `tests/api.sh` :
+
+| Environnement | `tests/api.sh` | Firefox 160 (headless, WebGL 2) | WebKit 27.2 (moteur de Safari, Playwright) | Chromium |
+|---|---|---|---|---|
+| NC 35.0.3, Apache | 72/72 | 7/7 | 7/7 | OK (à la main) |
+| NC 33.0.11, Apache | 72/72 | — | — | OK (à la main) |
+| NC 35.0.3, nginx, archive 0.9.0 installée | 72/72 | 7/7 | 7/7 | — |
+| NC 36.0.0 dev (nightly du 25/11), archive 0.9.0 installée | 72/72 | 7/7 | 7/7 | — |
+
+Pas encore vérifiés : le vrai Safari (il faut activer « Autoriser l'automatisation à distance », ce qui demande un mot de
+passe administrateur du Mac), Firefox avec WebGPU, et la version finale de Nextcloud 36 (pas encore publiée).

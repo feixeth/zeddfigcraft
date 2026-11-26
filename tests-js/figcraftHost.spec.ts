@@ -6,8 +6,8 @@ import { FigcraftHost, frameSrc, parseMessage, sameName, saveTarget } from '../s
 
 describe('frameSrc', () => {
 	it('asks for the parent host mode and names the author', () => {
-		expect(frameSrc('/custom_apps/zeddfigcraft/figcraft-web/index.html', { author: ' Félix D. ' }))
-			.toBe('/custom_apps/zeddfigcraft/figcraft-web/index.html?host=parent&author=F%C3%A9lix%20D.')
+		expect(frameSrc('/index.php/apps/zeddfigcraft/frame', { author: ' Félix D. ' }))
+			.toBe('/index.php/apps/zeddfigcraft/frame?host=parent&author=F%C3%A9lix%20D.')
 	})
 
 	it('cuts the author at 200 characters and drops an empty one', () => {

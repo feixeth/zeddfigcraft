@@ -15,6 +15,7 @@ use OCA\ZeddFigCraft\Service\FigcraftBuild;
 use OCA\ZeddFigCraft\Service\FileLocks;
 use OCP\AppFramework\Http\TemplateResponse;
 use OCP\AppFramework\Services\IInitialState;
+use OCP\IURLGenerator;
 use OCP\IUserSession;
 use OCP\Settings\ISettings;
 use OCP\Util;
@@ -30,6 +31,7 @@ class Admin implements ISettings {
 		private readonly FileLocks $locks,
 		private readonly IInitialState $initialState,
 		private readonly IUserSession $userSession,
+		private readonly IURLGenerator $urlGenerator,
 	) {
 	}
 
@@ -43,7 +45,9 @@ class Admin implements ISettings {
 			'build' => [
 				'installed' => $this->build->isInstalled(),
 				'pins' => $this->build->pins(),
-				'frameUrl' => $this->build->indexPath(),
+				'frameUrl' => $this->urlGenerator->linkToRoute(Application::APP_ID . '.frame.page'),
+				'staticUrl' => $this->build->staticPath(),
+				'staticPage' => $this->build->hasStaticPage(),
 			],
 			'author' => $this->userSession->getUser()?->getDisplayName() ?? '',
 		]);

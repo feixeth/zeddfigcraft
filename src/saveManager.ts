@@ -14,6 +14,10 @@
  * - anything else → a copy or an export, created beside it, never overwriting.
  * FigCraft keeps naming the document by its own name (the opened one, or the last Save As). That name maps to the
  * Nextcloud file the saves go to, whatever that file is called after " (2)" or a conflict copy.
+ *
+ * A file from a share that forbids downloads (`copiesAllowed: false`) never leaves through the editor: no Save As,
+ * copy, export or conflict copy, only saves into the file itself when the share allows editing. Nextcloud refuses
+ * copies out of such a share the same way.
  */
 
 import type { CreateKind, FileMeta } from './api.ts'
@@ -64,6 +68,8 @@ export interface SaveEvents {
 	exported(file: FileMeta): void
 	/** The document's saves now go to another file (Save As, or a conflict copy). */
 	documentMoved(file: DocumentFile, reason: MoveReason): void
+	/** A save was dropped: it would have put the file somewhere else, and the share forbids downloads. */
+	refused?(reason: 'noDownload'): void
 }
 
 export interface SaveManagerOptions {
@@ -78,6 +84,8 @@ export interface SaveManagerOptions {
 	now?: () => Date
 	/** The word in conflict copy names, translated: "<name> (conflict 2026-11-25 09h05).figcraft". */
 	conflictWord?: string
+	/** false when the file's share forbids downloads: nothing is written anywhere but into the file. Default true. */
+	copiesAllowed?: boolean
 }
 
 export class SaveManager {
@@ -94,6 +102,8 @@ export class SaveManager {
 	folderId: number | null
 	private readonly now: () => Date
 	private readonly conflictWord: string
+	/** Whether saves may create files (Save As, copies, exports): false for a share that forbids downloads. */
+	readonly copiesAllowed: boolean
 	private readonly queue: Job[] = []
 	private running = false
 	/** Why the next document create moves the document (for documentMoved). */
@@ -107,6 +117,7 @@ export class SaveManager {
 		this.folderId = options.folderId
 		this.now = options.now ?? (() => new Date())
 		this.conflictWord = options.conflictWord ?? 'conflict'
+		this.copiesAllowed = options.copiesAllowed ?? true
 	}
 
 	/** Something is not stored in Nextcloud yet (FigCraft's own unsaved changes aside). */
@@ -117,6 +128,11 @@ export class SaveManager {
 	/** What a `figcraft:save` becomes. The bytes are kept until they are stored. */
 	handleSave(message: Pick<SaveMessage, 'name' | 'saveAs' | 'bytes'>): void {
 		const target = saveTarget(message, this.figcraftName)
+		// Only a save into the file itself, when it can be changed: anything else would create a file elsewhere.
+		if (!this.copiesAllowed && (target !== 'overwrite' || this.document === null || !this.document.canUpdate)) {
+			this.events.refused?.('noDownload')
+			return
+		}
 		if (target === 'create') {
 			// FigCraft already treats this name as the document's: its next Save will carry it with saveAs false.
 			this.figcraftName = message.name
@@ -159,7 +175,7 @@ export class SaveManager {
 	 * ("<name> (conflict <date>).figcraft") that the document's saves then go to.
 	 */
 	resolveConflict(choice: 'overwrite' | 'copy'): void {
-		if (this.state !== 'conflict') {
+		if (this.state !== 'conflict' || (choice === 'copy' && !this.copiesAllowed)) {
 			return
 		}
 		const head = this.queue[0]
@@ -177,7 +193,7 @@ export class SaveManager {
 
 	/** The write failed because the file or its folder can't be changed: picking another folder solves it. */
 	get needsFolder(): boolean {
-		return this.state === 'error' && this.error?.code === 'read_only'
+		return this.copiesAllowed && this.state === 'error' && this.error?.code === 'read_only'
 	}
 
 	/**

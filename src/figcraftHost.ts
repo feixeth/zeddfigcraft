@@ -51,7 +51,7 @@ function releaseField(data: Record<string, unknown>): unknown {
 }
 
 /**
- * The iframe's address: the build's index.html in host mode, with the user's name for comments
+ * The iframe's address: the FigCraft page (FrameController) in host mode, with the user's name for comments
  * (`&author=`, cut like FigCraft cuts it) and, when asked, the WebGL2 backend (`&webgl`).
  * Never `?control` (the page command API) nor `#join=` (live sessions): not used here.
  */

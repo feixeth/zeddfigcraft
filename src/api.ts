@@ -20,6 +20,8 @@ export interface FileMeta {
 	size: number
 	canUpdate: boolean
 	canCreateInFolder: boolean
+	/** false for a share that forbids downloads (FileAccess::shareAllows). */
+	canDownload: boolean
 }
 
 export type ErrorCode = 'not_found' | 'too_large' | 'locked' | 'etag_required' | 'read_only' | 'conflict' | 'bad_kind'

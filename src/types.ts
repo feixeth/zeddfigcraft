@@ -13,8 +13,10 @@ export interface EditorState {
 	canCreateInFolder: boolean
 	userId: string
 	author: string
-	/** The FigCraft build's index.html, on this origin. */
+	/** The page of the FigCraft iframe, served by Nextcloud on this origin with its own CSP (FrameController). */
 	frameUrl: string
+	/** false when the file comes from a share that forbids downloads: no copy, export or Save As. */
+	canDownload: boolean
 	installed: boolean
 	figcraftVersion: string | null
 	closeUrl: string

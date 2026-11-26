@@ -77,7 +77,9 @@ class EditorController extends Controller {
 			'canCreateInFolder' => $file['canCreateInFolder'],
 			'userId' => $user->getUID(),
 			'author' => $user->getDisplayName(),
-			'frameUrl' => $this->build->indexPath(),
+			// the page Nextcloud serves for the iframe, with its own CSP (FrameController)
+			'frameUrl' => $this->urlGenerator->linkToRoute(Application::APP_ID . '.frame.page'),
+			'canDownload' => $file['canDownload'],
 			'installed' => $this->build->isInstalled(),
 			'figcraftVersion' => $this->build->version(),
 			'forceWebgl' => $this->settings->forceWebgl(),

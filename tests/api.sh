@@ -6,6 +6,7 @@
 #
 #   tests/api.sh                          http://localhost:8097, NC 35 dev instance
 #   NC_URL=http://localhost:8133 COMPOSE_PROJECT_NAME=zfc33 tests/api.sh
+#   NC_URL=… COMPOSE_FILE_PATH=other.yml NC_SERVICE=app tests/api.sh   another instance (nginx, installed archive…)
 #
 # Needs: the dev users admin/admin and bob/Passw0rd-test-42 (bob is created if missing; both are throwaway accounts
 # of the local Docker instance). Uses the FigCraft examples in tests/fixtures. Everything it creates is in
@@ -15,8 +16,9 @@ set -euo pipefail
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 NC_URL="${NC_URL:-http://localhost:8097}"
 FIXTURES="${FIXTURES:-$APP_DIR/tests/fixtures}"
-COMPOSE=(docker compose -f "$APP_DIR/docker-compose.dev.yml")
-OCC=("${COMPOSE[@]}" exec -T -u www-data nextcloud php occ)
+COMPOSE=(docker compose -f "${COMPOSE_FILE_PATH:-$APP_DIR/docker-compose.dev.yml}")
+NC_SERVICE="${NC_SERVICE:-nextcloud}"
+OCC=("${COMPOSE[@]}" exec -T -u www-data "$NC_SERVICE" php occ)
 API="$NC_URL/index.php/apps/zeddfigcraft/api"
 DAV="$NC_URL/remote.php/dav"
 BOB_PASS='Passw0rd-test-42'
@@ -27,6 +29,7 @@ cleanup() {
 	curl -s -o /dev/null -u admin:admin -X DELETE "$DAV/files/admin/zfc-api-test" || true
 	curl -s -o /dev/null -u "bob:$BOB_PASS" -X DELETE "$DAV/files/bob/zfc-api-test-bob.figcraft" || true
 	"${OCC[@]}" config:app:delete zeddfigcraft max_file_size_mb >/dev/null 2>&1 || true
+	"${OCC[@]}" config:app:delete core shareapi_allow_view_without_download >/dev/null 2>&1 || true
 	rm -rf -- "${WORK:?}"
 }
 trap cleanup EXIT
@@ -44,7 +47,7 @@ TOKEN=$(curl -s -c "$JAR" -b "$JAR" -u admin:admin "$NC_URL/index.php/csrftoken"
 req() { curl -s -c "$JAR" -b "$JAR" -u admin:admin -H "requesttoken: $TOKEN" "$@"; }
 
 # Fixtures: a folder of ours, a document in it, a file of bob's shared read-only, one he keeps.
-"${OCC[@]}" user:info bob >/dev/null 2>&1 || "${COMPOSE[@]}" exec -T -u www-data -e OC_PASS="$BOB_PASS" nextcloud php occ user:add --password-from-env bob >/dev/null
+"${OCC[@]}" user:info bob >/dev/null 2>&1 || "${COMPOSE[@]}" exec -T -u www-data -e OC_PASS="$BOB_PASS" "$NC_SERVICE" php occ user:add --password-from-env bob >/dev/null
 curl -s -o /dev/null -u admin:admin -X DELETE "$DAV/files/admin/zfc-api-test" || true
 curl -s -o /dev/null -u admin:admin -X MKCOL "$DAV/files/admin/zfc-api-test"
 curl -s -o /dev/null -u admin:admin -T "$FIXTURES/ridgeline-app.figcraft" "$DAV/files/admin/zfc-api-test/doc.figcraft"
@@ -101,6 +104,46 @@ check "a read-only share can be read" 200 "$(req -o /dev/null -w '%{http_code}' 
 check "meta says read only" False "$(req "$API/file/$BOB_FILE/meta" | json 'd["canUpdate"]')"
 check "a read-only share can't be written: 403" 403 "$(req -o /dev/null -w '%{http_code}' -X PUT -H "If-Match: \"$SHARED_ETAG\"" --data-binary @"$FIXTURES/ridgeline-app.figcraft" "$API/file/$BOB_FILE")"
 curl -s -o /dev/null -u "bob:$BOB_PASS" -H 'OCS-APIRequest: true' -X DELETE "$NC_URL/ocs/v2.php/apps/files_sharing/api/v1/shares/$SHARE"
+
+echo "share without download"
+# bob shares his file with admin, read only, download forbidden (share attribute permissions.download = false)
+SHARE=$(curl -s -u "bob:$BOB_PASS" -H 'OCS-APIRequest: true' -X POST "$NC_URL/ocs/v2.php/apps/files_sharing/api/v1/shares?format=json" \
+	--data-urlencode 'path=/zfc-api-test-bob.figcraft' -d shareType=0 -d shareWith=admin -d permissions=1 \
+	--data-urlencode 'attributes=[{"scope":"permissions","key":"download","value":false}]' | json 'd["ocs"]["data"]["id"]')
+check "viewing without download is allowed by default: 200" 200 "$(req -o /dev/null -w '%{http_code}' "$API/file/$BOB_FILE")"
+check "meta says no download" False "$(req "$API/file/$BOB_FILE/meta" | json 'd["canDownload"]')"
+check "an ordinary file can be downloaded" True "$(req "$API/file/$DOC/meta" | json 'd["canDownload"]')"
+check "the editor page says no download" 200 "$(req -o "$WORK/edit" -w '%{http_code}' "$NC_URL/index.php/apps/zeddfigcraft/edit/$BOB_FILE")"
+check "its state says no download" False "$(python3 -I -c 'import base64,json,re,sys; v=re.search(r"id=\"initial-state-zeddfigcraft-editor\" value=\"([^\"]*)\"", open(sys.argv[1]).read()).group(1); print(json.loads(base64.b64decode(v))["canDownload"])' "$WORK/edit")"
+"${OCC[@]}" config:app:set core shareapi_allow_view_without_download --value=no >/dev/null
+# app config reaches the web server late (APCu): wait for WebDAV to refuse it too
+for _ in $(seq 1 15); do
+	[[ "$(curl -s -o /dev/null -w '%{http_code}' -u admin:admin "$DAV/files/admin/zfc-api-test-bob.figcraft")" == 403 ]] && break
+	sleep 2
+done
+check "WebDAV refuses it once viewing without download is off" 403 "$(curl -s -o /dev/null -w '%{http_code}' -u admin:admin "$DAV/files/admin/zfc-api-test-bob.figcraft")"
+check "so does the API: 404" 404 "$(req -o /dev/null -w '%{http_code}' "$API/file/$BOB_FILE")"
+check "and the editor page: 404" 404 "$(req -o /dev/null -w '%{http_code}' "$NC_URL/index.php/apps/zeddfigcraft/edit/$BOB_FILE")"
+"${OCC[@]}" config:app:delete core shareapi_allow_view_without_download >/dev/null
+curl -s -o /dev/null -u "bob:$BOB_PASS" -H 'OCS-APIRequest: true' -X DELETE "$NC_URL/ocs/v2.php/apps/files_sharing/api/v1/shares/$SHARE"
+
+echo "frame page"
+FRAME="$NC_URL/index.php/apps/zeddfigcraft/frame"
+check "served to a signed-in user: 200" 200 "$(req -o "$WORK/frame" -D "$WORK/frame-headers" -w '%{http_code}' "$FRAME")"
+CSP=$(sed -n 's/^[Cc]ontent-[Ss]ecurity-[Pp]olicy: *//p' "$WORK/frame-headers" | tr -d '\r')
+check "connects to this server only" yes "$([[ ";$CSP;" == *";connect-src 'self';"* ]] && echo yes || echo no)"
+check "framed by Nextcloud only" yes "$([[ ";$CSP;" == *";frame-ancestors 'self';"* ]] && echo yes || echo no)"
+check "no form target" yes "$([[ ";$CSP;" == *";form-action 'none';"* ]] && echo yes || echo no)"
+check "runs WebAssembly, no eval" yes "$([[ "$CSP" == *"'wasm-unsafe-eval'"* && "$CSP" != *"'unsafe-eval'"* ]] && echo yes || echo no)"
+check "default-src none" yes "$([[ "$CSP" == "default-src 'none';"* ]] && echo yes || echo no)"
+check "no relative URL left" 0 "$(grep -c -E "[\"']\./" "$WORK/frame" || true)"
+WASM=$(grep -o -E 'href="[^"]+_bg\.wasm"' "$WORK/frame" | head -1 | sed 's/^href="//; s/"$//')
+check "the wasm it names is served" 200 "$(curl -s -o /dev/null -w '%{http_code}' "$NC_URL$WASM")"
+check "not served without a session" yes "$(code=$(curl -s -o /dev/null -w '%{http_code}' "$FRAME"); [[ "$code" != 200 ]] && echo yes || echo "no ($code)")"
+STATIC="$NC_URL$(dirname "$WASM")"
+check "no static index.html" 404 "$(curl -s -o /dev/null -w '%{http_code}' "$STATIC/index.html")"
+# Nextcloud's rules don't serve .json from an app folder (404); a server that does must not send it as HTML
+check "the stored page is never a page" yes "$(r=$(curl -s -o /dev/null -w '%{http_code} %{content_type}' "$STATIC/host-page.json"); [[ "$r" != 200* || "$r" != *html* ]] && echo yes || echo "no ($r)")"
 
 echo "lock"
 check "lock while locking is off: 200" 200 "$(req -o "$WORK/lock" -w '%{http_code}' -X PUT "$API/file/$DOC/lock")"

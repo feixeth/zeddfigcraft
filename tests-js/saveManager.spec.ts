@@ -26,7 +26,7 @@ function fakeApi() {
 }
 
 function meta(fileId: number, name: string, etag: string, canUpdate = true): FileMeta {
-	return { fileId, name, path: '/' + name, folderId: 3, etag, mtime: 0, size: 1, canUpdate, canCreateInFolder: true }
+	return { fileId, name, path: '/' + name, folderId: 3, etag, mtime: 0, size: 1, canUpdate, canCreateInFolder: true, canDownload: true }
 }
 
 function bytes(text: string): ArrayBuffer {
@@ -39,9 +39,9 @@ function text(buffer: unknown): string {
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
 
-function setup(options: { canUpdate?: boolean, folderId?: number | null } = {}) {
+function setup(options: { canUpdate?: boolean, folderId?: number | null, copiesAllowed?: boolean } = {}) {
 	const { api, calls } = fakeApi()
-	const events: SaveEvents = { changed: vi.fn(), exported: vi.fn(), documentMoved: vi.fn() }
+	const events: SaveEvents = { changed: vi.fn(), exported: vi.fn(), documentMoved: vi.fn(), refused: vi.fn() }
 	const saves = new SaveManager({
 		api,
 		events,
@@ -49,6 +49,7 @@ function setup(options: { canUpdate?: boolean, folderId?: number | null } = {}) 
 		figcraftName: 'Poster.figcraft',
 		folderId: options.folderId === undefined ? 3 : options.folderId,
 		now: () => new Date(2026, 10, 25, 9, 5),
+		copiesAllowed: options.copiesAllowed,
 	})
 	return { saves, calls, events }
 }
@@ -332,5 +333,65 @@ describe('read-only files and folders', () => {
 		saves.resolveConflict('copy')
 		await tick()
 		expect(calls[1].args[1]).toBe('Poster (conflit 2026-11-25 09h05).figcraft')
+	})
+})
+
+describe('a share that forbids downloads', () => {
+	it('drops Save As, copies and exports, and says so', async () => {
+		const { saves, calls, events } = setup({ copiesAllowed: false })
+		saves.handleSave({ name: 'Poster v2.figcraft', saveAs: true, bytes: bytes('as') })
+		saves.handleSave({ name: 'Poster.png', saveAs: false, bytes: bytes('png') })
+		saves.handleSave({ name: 'Poster.variables.json', saveAs: false, bytes: bytes('{}') })
+		await tick()
+		expect(calls).toHaveLength(0)
+		expect(events.refused).toHaveBeenCalledTimes(3)
+		expect(events.refused).toHaveBeenCalledWith('noDownload')
+		expect(saves.pending).toBe(false)
+		// FigCraft still knows its document by the opened name: a later Save is still a save of the file
+		expect(saves.figcraftName).toBe('Poster.figcraft')
+	})
+
+	it('still saves into the file when the share allows editing', async () => {
+		const { saves, calls, events } = setup({ copiesAllowed: false })
+		saves.handleSave({ name: 'Poster.figcraft', saveAs: false, bytes: bytes('v2') })
+		await tick()
+		expect(calls).toHaveLength(1)
+		expect(calls[0].kind).toBe('write')
+		expect(events.refused).not.toHaveBeenCalled()
+	})
+
+	it('never turns a read-only file into a copy elsewhere', async () => {
+		const { saves, calls, events } = setup({ copiesAllowed: false, canUpdate: false })
+		saves.handleSave({ name: 'Poster.figcraft', saveAs: false, bytes: bytes('v2') })
+		await tick()
+		expect(calls).toHaveLength(0)
+		expect(events.refused).toHaveBeenCalledWith('noDownload')
+		expect(saves.needsFolder).toBe(false)
+	})
+
+	it('asks for no folder when a write is refused, and keeps no conflict copy', async () => {
+		const { saves, calls } = setup({ copiesAllowed: false })
+		saves.handleSave({ name: 'Poster.figcraft', saveAs: false, bytes: bytes('v2') })
+		await tick()
+		calls[0].reject(new ApiError(403, 'read_only', 'You can not change this file'))
+		await tick()
+		expect(saves.state).toBe('error')
+		expect(saves.needsFolder).toBe(false)
+
+		saves.retry()
+		await tick()
+		calls[1].reject(new ApiError(409, 'conflict', 'changed', meta(7, 'Poster.figcraft', 'e9')))
+		await tick()
+		expect(saves.state).toBe('conflict')
+		saves.resolveConflict('copy')
+		await tick()
+		expect(saves.state).toBe('conflict')
+		expect(calls).toHaveLength(2)
+
+		saves.resolveConflict('overwrite')
+		await tick()
+		expect(calls).toHaveLength(3)
+		expect(calls[2].kind).toBe('write')
+		expect(calls[2].args[2]).toBe('e9')
 	})
 })

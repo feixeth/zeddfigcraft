@@ -11,7 +11,7 @@ vi.mock('@nextcloud/router', () => ({
 
 const { ApiError, createFile, etagOf, readFile, writeFile } = await import('../src/api.ts')
 
-const meta = { fileId: 7, name: 'Poster.figcraft', path: '/Poster.figcraft', folderId: 3, etag: 'e2', mtime: 1, size: 4, canUpdate: true, canCreateInFolder: true }
+const meta = { fileId: 7, name: 'Poster.figcraft', path: '/Poster.figcraft', folderId: 3, etag: 'e2', mtime: 1, size: 4, canUpdate: true, canCreateInFolder: true, canDownload: true }
 
 beforeEach(() => {
 	axios.get.mockReset()
